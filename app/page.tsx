@@ -27,6 +27,9 @@ export default function Home() {
         />
       </div>
 
+      <a href="/opportunities" className={styles.opportunitiesLink}>
+        Opportunities
+      </a>
     </section>
   );
 }

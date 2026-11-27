@@ -71,6 +71,23 @@
   50%       { opacity: 0.8; transform: translateY(4px); }
 }
 
+.opportunitiesLink {
+  position: absolute;
+  bottom: 2.75rem;
+  right: 3rem;
+  z-index: 20;
+  font-size: 0.75rem;
+  letter-spacing: 0.06em;
+  color: #2e2b28;
+  opacity: 0.55;
+  transition: opacity 0.15s, color 0.15s;
+}
+
+.opportunitiesLink:hover {
+  opacity: 1;
+  color: #8b6f47;
+}
+
 /* ── Mobile ── */
 
 @media (max-width: 640px) {
@@ -90,6 +107,11 @@
   }
 
   .scrollHint {
+    bottom: 1.5rem;
+    right: 1.5rem;
+  }
+
+  .opportunitiesLink {
     bottom: 1.5rem;
     right: 1.5rem;
   }
