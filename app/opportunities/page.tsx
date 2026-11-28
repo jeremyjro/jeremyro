@@ -17,21 +17,40 @@ export const metadata: Metadata = {
 const COMPANIES = [
   {
     name: "Ornn",
+    blurb:
+      "Builds the financial infrastructure for AI compute — a market to buy, sell, and trade GPU capacity.",
     group: "GPU Deployments",
-    roles: ["Forward Deployed Engineer", "GPU Engineer"],
+    roles: [
+      {
+        title: "Forward Deployed Engineer",
+        description:
+          "Works with customers to deploy and operate GPU infrastructure.",
+      },
+      {
+        title: "GPU Engineer",
+        description: "Designs and operates the systems that run GPU compute.",
+      },
+    ],
   },
   {
     name: "Mecka",
+    blurb:
+      "Builds the data and deployment layer for physical AI, helping robots learn from the real world and deploy into commercial settings.",
     group: null,
-    roles: ["Special Projects Lead", "Sales Development Representative"],
+    roles: [
+      {
+        title: "Special Projects Lead",
+        description:
+          "Owns high-priority initiatives from definition through launch and delivery.",
+      },
+      {
+        title: "Sales Development Representative",
+        description:
+          "Finds and qualifies new opportunities at the top of the sales funnel.",
+      },
+    ],
   },
 ] as const;
-
-const ORNAMENT = `  +
- / \\
-+   +
- \\ /
-  +`;
 
 export default function OpportunitiesPage() {
   return (
@@ -43,19 +62,22 @@ export default function OpportunitiesPage() {
       <div className={styles.layout}>
         <header className={styles.side}>
           <h1 className={styles.headline}>Opportunities</h1>
-          <pre className={styles.ornament} aria-hidden="true">{ORNAMENT}</pre>
         </header>
 
         <main className={styles.main}>
           {COMPANIES.map((company) => (
             <section key={company.name} className={styles.company}>
               <h2 className={styles.companyName}>{company.name}</h2>
+              <p className={styles.blurb}>{company.blurb}</p>
               {company.group ? (
                 <p className={styles.group}>{company.group}</p>
               ) : null}
               <ul className={styles.roles}>
                 {company.roles.map((role) => (
-                  <li key={role}>{role}</li>
+                  <li key={role.title} className={styles.role}>
+                    <p className={styles.roleTitle}>{role.title}</p>
+                    <p className={styles.roleDesc}>{role.description}</p>
+                  </li>
                 ))}
               </ul>
             </section>
