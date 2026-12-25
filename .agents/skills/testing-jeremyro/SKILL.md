@@ -1,6 +1,6 @@
 ---
 name: testing-jeremyro
-description: How to run and end-to-end test the jeremyro Next.js site (public routes, no auth; admin-gated components via probe route).
+description: How to run and end-to-end test the jeremyro Next.js site (homepage-only public route).
 ---
 
 ## Quick start
@@ -10,44 +10,18 @@ The jeremyro repo is a Next.js app in `/home/ubuntu/repos/jeremyro`.
 1. Install dependencies: `npm install`
 2. Start the dev server: `npm run dev` (uses port 3000)
 3. Open `http://localhost:3000` in a browser
-4. No login or secrets are required; public routes such as `/crosby` render without auth.
+4. No login or secrets are required. The only public page is `/`.
 
 ## Testing routes
 
-- Copy/content changes live in `app/<route>/page.tsx`.
-- Verify the server-rendered HTML with `curl -s http://localhost:3000/<route>`.
-- Use the browser's find (`Ctrl+F`) to locate and highlight changed strings on the rendered page.
-
-## Admin-gated components (TipTap editor, Excalidraw canvas)
-
-- `/admin` renders a Supabase email/password login (app/admin/page.tsx). The
-  TipTap `Editor` and `ExcalidrawCanvas` only mount after a real sign-in, and no
-  test credentials exist in the Devin environment.
-- Without a `.env.local`, `getSupabaseBrowser()` throws ("supabaseUrl is
-  required"). Writing `.env.local` with *any* well-formed
-  `NEXT_PUBLIC_SUPABASE_URL`/`NEXT_PUBLIC_SUPABASE_ANON_KEY` makes the login
-  form render; submit then shows a fetch/invalid-credentials error — enough to
-  prove the form works. Turbopack picks up the env file automatically
-  ("Reload env") — no restart needed.
-- To exercise the components themselves, create a temporary probe route
-  (e.g. `app/deps-probe/page.tsx`) that mounts `../admin/editor` (needs
-  `value`/`onChange` props) and `../admin/excalidraw-canvas` (self-contained,
-  localStorage) directly. Delete it afterward.
-
-## Exercising the lodash-es dep tree
-
-- The excalidraw "Mermaid to Excalidraw" feature (toolbar → "More tools" →
-  "Mermaid to Excalidraw") runs @mermaid-js/parser → langium → chevrotain →
-  lodash-es at runtime. The dialog renders a live preview — if the preview
-  draws, the whole lodash-es path works. Click "Insert" to place the diagram on
-  the canvas as end-to-end proof.
+- The homepage lives in `app/page.tsx` (hero ASCII video + reveal text).
+- Verify the server-rendered HTML with `curl -s http://localhost:3000/`.
+- Other former routes (`/admin`, `/crosby`, `/work`, etc.) have been removed.
 
 ## Browser navigation gotchas on this machine
 
 - The Chrome omnibox inline-autocompletes typed prefixes to the most-visited
-  URL, so typing `localhost:3000/` can silently navigate to e.g.
-  `localhost:3000/admin`. Type full unique paths, or append `?v=N` to force the
-  typed URL to win.
+  URL. Type full unique paths, or append `?v=N` to force the typed URL to win.
 - Do NOT use `127.0.0.1:3000` to dodge this — Next.js blocks dev resources
   (`/_next/hmr`) cross-origin, so client chunks never hydrate and pages render
   without interactive elements (0 canvases/videos). Always use
@@ -73,5 +47,4 @@ The jeremyro repo is a Next.js app in `/home/ubuntu/repos/jeremyro`.
 
 ## Devin Secrets Needed
 
-None for public routes. `/admin` sign-in needs real Supabase user credentials
-(not available); use the probe-route technique above for the components behind it.
+None.
