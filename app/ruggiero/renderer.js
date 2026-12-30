@@ -15,7 +15,7 @@ export function mountRuggiero(canvas, image, root, options) {
     stroke: 2,           // atlas dilation in px
     weight: 700,
     loop: 10,
-    capeAmp: 0.0045,     // cape displacement in source-image widths at free edge
+    capeAmp: 0.0165,     // cape displacement in source-image widths at free edge
     capeCycles: 2,
     debugMask: 0
   }, options);
@@ -31,6 +31,7 @@ export function mountRuggiero(canvas, image, root, options) {
     "uniform sampler2D uImage;",
     "uniform sampler2D uAtlas;",
     "uniform sampler2D uCells;",
+    "uniform sampler2D uMotion;",
     "uniform vec2 uView;",
     "uniform vec2 uSize;",
     "uniform vec2 uCell;",
@@ -54,6 +55,12 @@ export function mountRuggiero(canvas, image, root, options) {
     "uniform float uCapeCycles;",
     "uniform float uDebugMask;",
     "out vec4 outColor;",
+    "float pullWeight(float r){",
+    " bool narrow = uView.x < 640.0;",
+    " float falloff = narrow ? 9.0 : 13.5;",
+    " float radius = narrow ? 44.0 : 66.0;",
+    " return exp(-r / falloff) * (1.0 - smoothstep(radius * .5, radius, r));",
+    "}",
     "const float TAU = 6.28318530718;",
     "float area(vec2 p,vec2 c,vec2 r){vec2 d=(p-c)/r;return exp(-dot(d,d)*1.7);}",
     "float lum(vec3 c){return dot(c,vec3(.299,.587,.114));}",
@@ -66,48 +73,92 @@ export function mountRuggiero(canvas, image, root, options) {
   ].join("\n");
 
   var cellFs = common + "\n" + [
-    // Rose-cape mask: region polygon-ish box combined with a rose color test.
-    "float capeMask(vec2 p, vec3 c){",
-    "  float region = box(p, vec2(.505, -.02), vec2(.775, .215), vec2(.025, .02));",
-    // keep clear of the face/helmet and hair
-    "  float face = area(p, vec2(.470, .185), vec2(.085, .075));",
-    "  region *= 1.0 - smoothstep(.25, .7, face);",
-    "  float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));",
-    "  float sat = mx > 0.001 ? (mx - mn) / mx : 0.0;",
-    "  float rose = smoothstep(.06, .16, sat) * smoothstep(-.02, .04, c.r - c.b) * smoothstep(-.03, .02, c.r - c.g);",
-    // blue sky rejection
-    "  rose *= 1.0 - smoothstep(.02, .08, c.b - c.r);",
-    "  return region * rose;",
+    "// Smooth masks generated once from the painting: R = cape, G = sky.",
+    "float rigid(vec2 p, vec2 c, vec2 r){",
+    " return 1.0 - smoothstep(1.0, 1.85, length((p-c)/r));",
+    "}",
+    "// Keep samples inside the painting without freezing the screen edges:",
+    "// only the component that would leave the image eases off near a source edge.",
+    "float boundAxis(float x, float v){",
+    " float lo=.001, hi=.999;",
+    " if(v<0.0){",
+    "   float room=max(x-lo,0.0);",
+    "   float band=.03;",
+    "   float t=clamp(room/band,0.0,1.0);",
+    "   v*=t;",
+    " }else{",
+    "   float room=max(hi-x,0.0);",
+    "   float band=.03;",
+    "   float t=clamp(room/band,0.0,1.0);",
+    "   v*=t;",
+    " }",
+    " return x+v;",
     "}",
     "vec2 sourceAt(vec2 px, out float maskOut){",
     " vec2 d = px - uMouse; float r = length(d);",
-    " float falloff = uView.x < 640.0 ? 19.0 : 30.0;",
-    " px = uMouse + d * (1.0 - uPull * .90 * exp(-r / falloff));",
+    " px = uMouse + d * (1.0 - uPull * .76 * pullWeight(r));",
     " vec2 p = uCrop.xy + (px / uView) * uCrop.zw;",
-    " vec3 c0 = texture(uImage, clamp(p, vec2(.001), vec2(.999))).rgb;",
-    " float m = capeMask(p, c0);",
+    " vec3 masks = textureLod(uMotion, clamp(p, vec2(.001), vec2(.999)), 0.0).rgb;",
+    " float m = masks.r;",
     " maskOut = m;",
     " float ph = TAU * uTime / uLoop;",
-    // attachment near the shoulder/neck, free edge toward the top and right
-    " vec2 attach = vec2(.585, .205);",
-    " vec2 dir = normalize(vec2(.55, -.84));",
-    " float s = dot(p - attach, dir);",
-    " float grow = smoothstep(0.0, .24, s);",
-    " float amp = uCapeAmp * grow * m;",
-    " float k = 26.0;",
-    " float w1 = sin(k * s - uCapeCycles * ph);",
-    " float w2 = sin(k * .55 * s - (uCapeCycles + 1.0) * ph + 1.7 + p.x * 6.0);",
+    " const vec2 ASPECT = vec2(1.0, 1.492274);",
+    "",
+    " // Smaller displays need a little extra source-space movement to remain visible.",
+    " float small = 1.0 - smoothstep(600.0, 1100.0, uView.x / uCrop.z);",
+    " float capeScale = mix(1.0, 1.45, small);",
+    " float restScale = mix(1.0, 1.65, small);",
+    "",
+    " // Attachment near the shoulder/neck; the free edge moves most.",
+    " vec2 attach = vec2(.580, .210);",
+    " vec2 rel = (p - attach) * ASPECT;",
+    " float s = length(rel);",
+    " float grow = smoothstep(.010, .185, s) * (1.0 - smoothstep(.205, .245, p.y));",
+    " vec2 dir = normalize(vec2(.38, -.925));",
     " vec2 perp = vec2(-dir.y, dir.x);",
-    " vec2 disp = perp * (w1 * .8 + w2 * .2) + dir * w2 * .25;",
-    " p += disp * amp;",
-    // everything else barely moves: a very slow, tiny drift on wings and mane
-    " float face = area(p, vec2(.477, .188), vec2(.075, .060));",
-    " float body = area(p, vec2(.50, .29), vec2(.14, .12));",
-    " float stable = 1.0 - .92 * max(face, body * .75);",
-    " float wings = area(p, vec2(.235, .185), vec2(.13, .09)) + area(p, vec2(.875, .205), vec2(.13, .09));",
-    " float mane = area(p, vec2(.94, .31), vec2(.09, .20));",
-    " p.y += stable * (1.0 - m) * (.00028 * wings * sin(ph + abs(p.x - .5) * 12.0));",
-    " p.x += stable * (1.0 - m) * (.00018 * mane * sin(ph + p.y * 17.0));",
+    " float billow = sin(ph - 6.0 * s);",
+    " float billow2 = cos(ph - 4.5 * s + .4);",
+    " float ripple = sin(uCapeCycles * ph - 22.0 * s + .5);",
+    " float ripple2 = sin((uCapeCycles + 1.0) * ph - 33.0 * s + 1.8 + p.x * 3.0);",
+    " vec2 cape = perp * (.69 * billow + .18 * ripple + .05 * ripple2)",
+    "           + dir * (.34 * billow2 + .07 * ripple);",
+    " cape *= uCapeAmp * capeScale * grow * m;",
+    "",
+    " // Gentle elliptical sway across the entire painting.",
+    " float f = p.x * 1.8 + p.y * 2.2;",
+    " vec2 rest = vec2(.00215 * cos(ph + f), .00155 * sin(ph + f));",
+    "",
+    " // Sky and clouds drift mostly sideways.",
+    " vec2 sky = vec2(.00345 * cos(ph + p.y * 3.5), .00165 * sin(ph + p.y * 3.5 + .5));",
+    " rest = mix(rest, sky, masks.g);",
+    "",
+    " // Wings flex from their roots toward the tips.",
+    " float leftTip = clamp((.42 - p.x) / .32, 0.0, 1.0);",
+    " float rightTip = clamp((p.x - .72) / .28, 0.0, 1.0);",
+    " float lw = area(p, vec2(.235, .195), vec2(.15, .115));",
+    " float rw = area(p, vec2(.875, .200), vec2(.14, .095));",
+    " rest.y += lw * (.0007 + .0011 * leftTip) * sin(ph - leftTip * 1.3 + .3);",
+    " rest.y += rw * (.0007 + .0011 * rightTip) * sin(ph - rightTip * 1.3 + .3);",
+    "",
+    " // Horse mane and hair sway.",
+    " float mane = area(p, vec2(.955, .295), vec2(.07, .10));",
+    " float hair = area(p, vec2(.405, .320), vec2(.045, .040))",
+    "            + area(p, vec2(.525, .180), vec2(.030, .032));",
+    " rest += (mane + .65 * hair) * vec2(.00115 * sin(ph + 1.1 + p.y * 4.0), .00045 * cos(ph + p.y * 4.0));",
+    "",
+    " // Faces translate as a whole, without deforming.",
+    " float faceR = rigid(p, vec2(.474, .187), vec2(.043, .031));",
+    " float faceA = rigid(p, vec2(.405, .326), vec2(.037, .030));",
+    " float faceH = rigid(p, vec2(.875, .345), vec2(.065, .070));",
+    " rest = mix(rest, vec2(.00210 * cos(ph + .3), .00155 * sin(ph + .3)), faceR);",
+    " rest = mix(rest, vec2(.00210 * cos(ph + .6), .00155 * sin(ph + .6)), faceA);",
+    " rest = mix(rest, vec2(.00210 * cos(ph + .9), .00155 * sin(ph + .9)), faceH);",
+    " rest *= restScale;",
+    "",
+    " // Keep the cape dominant while letting its attachment follow the body.",
+    " vec2 disp = rest * (1.0 - .45 * m * grow) + cape;",
+    " disp /= ASPECT;",
+    " p = vec2(boundAxis(p.x, disp.x), boundAxis(p.y, disp.y));",
     " return clamp(p, vec2(.001), vec2(.999));",
     "}",
     "void main(){",
@@ -150,8 +201,7 @@ export function mountRuggiero(canvas, image, root, options) {
     " float l = lum(c);",
     " vec3 bg = mix(vec3(1.0), c, uTint);",
     " vec3 ink = c * mix(uInkDark, uInkLight, l);",
-    " float falloff = uView.x < 640.0 ? 19.0 : 30.0;",
-    " float glow = uPull * exp(-length((id + .5) * uCell - uMouse) / falloff);",
+    " float glow = uPull * pullWeight(length((id + .5) * uCell - uMouse));",
     " ink = mix(ink, c, glow * .35);",
     " vec3 result = mix(bg, ink, g);",
     " outColor = vec4(result, 1.0);",
@@ -221,8 +271,72 @@ export function mountRuggiero(canvas, image, root, options) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, source ? gl.LINEAR : gl.NEAREST);
     return tx;
   }
+  // Build smooth motion masks so larger cape movement does not tear at color edges.
+  function smoothstep(a, b, x) { var t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
+  function makeMotionMask() {
+    var w = 180, h = 268;
+    var mc = document.createElement("canvas"); mc.width = w; mc.height = h;
+    var ctx = mc.getContext("2d");
+    ctx.drawImage(image, 0, 0, w, h);
+    var out = ctx.getImageData(0, 0, w, h), src = out.data;
+    var cape = new Float32Array(w * h), sky = new Float32Array(w * h);
+    function region(x, y, x0, y0, x1, y1, fx, fy) {
+      return smoothstep(x0 - fx, x0 + fx, x) * smoothstep(y0 - fy, y0 + fy, y)
+        * (1 - smoothstep(x1 - fx, x1 + fx, x)) * (1 - smoothstep(y1 - fy, y1 + fy, y));
+    }
+    function blur(a, sigma) {
+      var rad = Math.ceil(sigma * 3), k = [], total = 0;
+      for (var i = -rad; i <= rad; i++) { var v = Math.exp(-.5 * i * i / (sigma * sigma)); k.push(v); total += v; }
+      k = k.map(function (v) { return v / total; });
+      var tmp = new Float32Array(w * h), dst = new Float32Array(w * h);
+      for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
+        var sum = 0;
+        for (var j = -rad; j <= rad; j++) sum += a[y * w + Math.max(0, Math.min(w - 1, x + j))] * k[j + rad];
+        tmp[y * w + x] = sum;
+      }
+      for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+        sum = 0;
+        for (j = -rad; j <= rad; j++) sum += tmp[Math.max(0, Math.min(w - 1, y + j)) * w + x] * k[j + rad];
+        dst[y * w + x] = sum;
+      }
+      return dst;
+    }
+    for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
+      var n = y * w + x, u = (x + .5) / w, v = (y + .5) / h;
+      var r = src[n * 4] / 255, g = src[n * 4 + 1] / 255, b = src[n * 4 + 2] / 255;
+      var mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+      var sat = (mx - mn) / Math.max(mx, .001);
+      var rose = smoothstep(.06, .16, sat) * smoothstep(-.02, .04, r - b) * smoothstep(-.03, .02, r - g);
+      rose *= 1 - smoothstep(.02, .08, b - r);
+      cape[n] = rose * region(u, v, .50, -.05, .79, .235, .02, .02);
+      var light = .299 * r + .587 * g + .114 * b;
+      var upper = region(u, v, .15, -.05, 1.05, .20, .03, .04);
+      var right = region(u, v, .92, .10, 1.05, .80, .04, .05);
+      var blue = smoothstep(-.10, .02, b - r) * smoothstep(.30, .50, light);
+      sky[n] = blue * Math.max(upper, right);
+    }
+    cape = blur(cape, 3.0);
+    for (var i = 0; i < cape.length; i++) cape[i] = smoothstep(.12, .48, cape[i]);
+    cape = blur(cape, 3.5);
+    sky = blur(sky, 4.0);
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+      n = y * w + x; u = (x + .5) / w; v = (y + .5) / h;
+      var fx = (u - .465) / .075, fy = (v - .185) / .055;
+      var face = Math.exp(-(fx * fx + fy * fy) * 1.7);
+      n = y * w + x;
+      var c = cape[n] * (1 - smoothstep(.15, .6, face)) * region(u, v, .48, -.1, .82, .24, .025, .025);
+      src[n * 4] = Math.round(c * 255);
+      src[n * 4 + 1] = Math.round(sky[n] * (1 - c) * 255);
+      src[n * 4 + 2] = 0;
+      src[n * 4 + 3] = 255;
+    }
+    ctx.putImageData(out, 0, 0);
+    return mc;
+  }
+
   texture(image, 0); texture(atlas, 1);
   var cellTexture = texture(null, 2);
+  var motionTexture = texture(makeMotionMask(), 3);
   var framebuffer = gl.createFramebuffer();
   var cols = 1, rows = 1;
   var names = ["uView","uSize","uCell","uCrop","uTime","uMouse","uPull","uCount","uDpr","uTint","uInkDark","uInkLight","uSat","uContrast","uDensityGamma","uDensityMin","uDensityMax","uGlyphGain","uLoop","uCapeAmp","uCapeCycles","uDebugMask"];
@@ -233,14 +347,16 @@ export function mountRuggiero(canvas, image, root, options) {
     gl.uniform1i(gl.getUniformLocation(p, "uImage"), 0);
     gl.uniform1i(gl.getUniformLocation(p, "uAtlas"), 1);
     gl.uniform1i(gl.getUniformLocation(p, "uCells"), 2);
+      gl.uniform1i(gl.getUniformLocation(p, "uMotion"), 3);
     gl.uniform1f(u.uCount, entries.length);
     return u;
   });
   var width = 1, height = 1, dpr = 1;
   var crop = [0, 0, 1, 1];
   var raf = 0, destroyed = false, last = 0, elapsed = 0;
-  var mx = -1000, my = -1000, tx = -1000, ty = -1000, pull = 0, targetPull = 0;
+  var mx = -1000, my = -1000, tx = -1000, ty = -1000, pull = 0;
   var manual = false;
+  var pointerInside = false, lastPointer = -Infinity, pullLevel = 0;
 
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
   function resize() {
@@ -294,7 +410,7 @@ export function mountRuggiero(canvas, image, root, options) {
     gl.bindVertexArray(vao);
     programs.forEach(function (p, n) {
       gl.useProgram(p); var u = uniforms[n];
-      gl.uniform1f(u.uTime, reduced ? 0 : elapsed);
+      gl.uniform1f(u.uTime, reduced ? 0 : ((elapsed % P.loop) + P.loop) % P.loop);
       gl.uniform2f(u.uMouse, mx, my);
       gl.uniform1f(u.uPull, reduced ? 0 : pull);
       if (n === 0) {
@@ -315,9 +431,11 @@ export function mountRuggiero(canvas, image, root, options) {
     var dt = last ? Math.min((now - last) / 1000, .25) : 1 / 60;
     last = now;
     elapsed = (elapsed + dt) % P.loop;
-    var ease = 1 - Math.exp(-dt * 14);
-    mx += (tx - mx) * ease; my += (ty - my) * ease;
-    pull += (targetPull - pull) * (1 - Math.exp(-dt * 8));
+    // Follow the pointer exactly; only the strength eases in and out.
+    mx = tx; my = ty;
+    var active = pointerInside && performance.now() - lastPointer < 180;
+    pullLevel = clamp(pullLevel + (active ? dt / .07 : -dt / .38), 0, 1);
+    pull = pullLevel * pullLevel * (3 - 2 * pullLevel);
     draw();
     raf = requestAnimationFrame(frame);
   }
@@ -328,15 +446,22 @@ export function mountRuggiero(canvas, image, root, options) {
   }
   function stop() { if (raf) cancelAnimationFrame(raf); raf = 0; last = 0; }
   function move(e) {
-    var rect = root.getBoundingClientRect();
-    tx = e.clientX - rect.left; ty = e.clientY - rect.top;
-    if (pull < .01) { mx = tx; my = ty; }
-    targetPull = 1;
+    var rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    // Map CSS pointer coordinates to the grid actually drawn by the second pass.
+    var x = (e.clientX - rect.left) / rect.width;
+    var y = (e.clientY - rect.top) / rect.height;
+    x = x * canvas.width / dpr;
+    y = y * canvas.height / dpr;
+    if (pointerInside && x === tx && y === ty && e.type === "pointermove") return;
+    tx = mx = x; ty = my = y;
+    pointerInside = true;
+    lastPointer = performance.now();
   }
-  function leave() { targetPull = 0; }
-  function up(e) { if (e.pointerType === "touch") targetPull = 0; }
+  function leave() { pointerInside = false; }
+  function up(e) { if (e.pointerType === "touch") pointerInside = false; }
   function visibility() { if (document.hidden) stop(); else start(); }
-  function preference() { reduced = motion.matches; stop(); pull = 0; targetPull = 0; draw(); start(); }
+  function preference() { reduced = motion.matches; stop(); pull = 0; pullLevel = 0; pointerInside = false; draw(); start(); }
   root.addEventListener("pointermove", move, { passive: true });
   root.addEventListener("pointerdown", move, { passive: true });
   root.addEventListener("pointerleave", leave);
@@ -351,7 +476,7 @@ export function mountRuggiero(canvas, image, root, options) {
   return {
     crop: function () { return crop.slice(); },
     seek: function (t) { manual = true; stop(); elapsed = t; draw(); },
-    setPull: function (x, y, v) { manual = true; stop(); mx = tx = x; my = ty = y; pull = v; draw(); },
+    setPull: function (x, y, v) { manual = true; stop(); mx = tx = x; my = ty = y; pull = v; pullLevel = v; draw(); },
     destroy: function () {
       stop(); destroyed = true; observer.disconnect();
       root.removeEventListener("pointermove", move);
