@@ -2,20 +2,20 @@ export function mountRuggiero(canvas, image, root, options) {
   options = options || {};
   var P = Object.assign({
     cellScale: 0.85,      // multiplier on cell size (<1 = finer grid)
-    tint: 0.85,          // cell background tint strength
+    tint: 0,             // pure white between and behind glyphs
     tintCurve: 1.0,
     inkDark: 0.52,       // ink multiplier for dark colors
     inkLight: 0.68,      // ink multiplier for light colors
     sat: 1.55,           // saturation boost
-    contrast: 1.08,
+    contrast: 1.15,
     densityGamma: 0.85,
-    densityMin: 0.10,    // minimum glyph density for the lightest cells
-    densityMax: 1.0,
+    densityMin: 0.34,    // minimum glyph density for the lightest cells
+    densityMax: 0.94,
     glyphGain: 1.0,      // atlas coverage gain
-    stroke: 2,           // atlas dilation in px
+    stroke: 4,           // atlas dilation in px
     weight: 700,
     loop: 10,
-    capeAmp: 0.0165,     // cape displacement in source-image widths at free edge
+    capeAmp: 0.0105,     // cape displacement in source-image widths at free edge
     capeCycles: 2,
     debugMask: 0
   }, options);
@@ -120,8 +120,8 @@ export function mountRuggiero(canvas, image, root, options) {
     " float billow2 = cos(ph - 4.5 * s + .4);",
     " float ripple = sin(uCapeCycles * ph - 22.0 * s + .5);",
     " float ripple2 = sin((uCapeCycles + 1.0) * ph - 33.0 * s + 1.8 + p.x * 3.0);",
-    " vec2 cape = perp * (.69 * billow + .18 * ripple + .05 * ripple2)",
-    "           + dir * (.34 * billow2 + .07 * ripple);",
+    " vec2 cape = perp * (.69 * billow + .06 * ripple + .01 * ripple2)",
+    "           + dir * (.34 * billow2 + .02 * ripple);",
     " cape *= uCapeAmp * capeScale * grow * m;",
     "",
     " // Gentle elliptical sway across the entire painting.",
@@ -199,11 +199,26 @@ export function mountRuggiero(canvas, image, root, options) {
     " g = smoothstep(.03, .86, g);",
     " g = clamp(g * uGlyphGain, 0.0, 1.0);",
     " float l = lum(c);",
-    " vec3 bg = mix(vec3(1.0), c, uTint);",
-    " vec3 ink = c * mix(uInkDark, uInkLight, l);",
+    " float cut = mix(.30, .12, smoothstep(.12, .65, l));",
+    " g = smoothstep(cut, cut + .45, g);",
+    " // Place glyphs on pure white. Reserve a corner of every cell as a white gap.",
+    " vec2 cp = floor(local * uCell * uDpr + .001);",
+    " vec2 cs = floor(uCell * uDpr + .5);",
+    " if (cp.x >= cs.x - 1.0 && cp.y >= cs.y - 1.0) g = 0.0;",
+    " float mx = max(c.r, max(c.g, c.b));",
+    " float mn = min(c.r, min(c.g, c.b));",
+    " float chroma = mx - mn;",
+    " vec3 hue = (c - vec3(mn)) / max(chroma, .0001);",
+    " float sat = chroma / max(mx, .001);",
+    " sat = clamp(sat * 1.1 + .08 * smoothstep(.01, .09, sat), 0.0, .95);",
+    " vec3 col = 1.0 - sat * (1.0 - hue);",
+    " float target = mix(0.140, 0.550, pow(clamp(l, 0.0, 1.0), .95));",
+    " float scale = target / max(lum(col), .001);",
+    " vec3 ink = col * min(scale, 1.0);",
+    " if (scale > 1.0) ink = mix(col, vec3(1.0), (target - lum(col)) / max(1.0 - lum(col), .001));",
     " float glow = uPull * pullWeight(length((id + .5) * uCell - uMouse));",
-    " ink = mix(ink, c, glow * .35);",
-    " vec3 result = mix(bg, ink, g);",
+    " ink = mix(ink, min(vec3(1.0), ink * 1.18 + .03), glow * .4);",
+    " vec3 result = mix(vec3(1.0), ink, g);",
     " outColor = vec4(result, 1.0);",
     "}"
   ].join("\n");
@@ -241,11 +256,27 @@ export function mountRuggiero(canvas, image, root, options) {
     var gc = document.createElement("canvas"); gc.width = gw; gc.height = gh;
     var gx = gc.getContext("2d");
     gx.fillStyle = "#000"; gx.fillRect(0, 0, gw, gh);
-    gx.fillStyle = "#fff";
-    gx.font = P.weight + " 66px " + (P.fontFamily || "'Space Mono','Courier New',monospace");
-    gx.textAlign = "center"; gx.textBaseline = "middle";
-    if (P.stroke > 0) { gx.lineWidth = P.stroke; gx.strokeStyle = "#fff"; gx.lineJoin = "round"; gx.strokeText(chars[i], gw / 2, gh / 2 + 1, gw - 2); }
-    gx.fillText(chars[i], gw / 2, gh / 2 + 1, gw - 2);
+    var tc = document.createElement("canvas"); tc.width = 120; tc.height = 120;
+    var txc = tc.getContext("2d");
+    txc.fillStyle = "#fff";
+    txc.font = P.weight + " 76px " + (P.fontFamily || "'Space Mono','Courier New',monospace");
+    txc.textAlign = "center"; txc.textBaseline = "middle";
+    if (P.stroke > 0) { txc.lineWidth = P.stroke; txc.strokeStyle = "#fff"; txc.lineJoin = "round"; txc.strokeText(chars[i], 60, 60); }
+    txc.fillText(chars[i], 60, 60);
+    var td = txc.getImageData(0, 0, 120, 120).data;
+    var x0 = 120, y0 = 120, x1 = -1, y1 = -1;
+    for (var yy = 0; yy < 120; yy++) for (var xx = 0; xx < 120; xx++) {
+      if (td[(yy * 120 + xx) * 4 + 3] > 20) {
+        x0 = Math.min(x0, xx); x1 = Math.max(x1, xx); y0 = Math.min(y0, yy); y1 = Math.max(y1, yy);
+      }
+    }
+    if (x1 >= x0) {
+      var sw = x1 - x0 + 1, sh = y1 - y0 + 1;
+      // Enlarge glyphs into the cell without turning small punctuation into large marks.
+      var dw = Math.min(gw - 5, sw);
+      var dh = Math.min(gh - 6, sh);
+      gx.drawImage(tc, x0, y0, sw, sh, (gw - 2 - dw) / 2, (gh - 2 - dh) / 2, dw, dh);
+    }
     var data = gx.getImageData(0, 0, gw, gh).data, sum = 0;
     for (var j = 0; j < data.length; j += 4) sum += data[j];
     entries.push({ canvas: gc, sum: sum });
