@@ -54,7 +54,10 @@ export function mountRuggiero(canvas, image, root, options) {
     "uniform float uCapeAmp;",
     "uniform float uCapeCycles;",
     "uniform float uDebugMask;",
+    "uniform float uProgress;",
     "out vec4 outColor;",
+    "const float TAU = 6.28318530718;",
+    "float area(vec2 p,vec2 c,vec2 r){vec2 d=(p-c)/r;return exp(-dot(d,d)*1.7);}",
     " vec2 tugScreen(vec2 px){",
     "  float len = length(uTug);",
     "  vec2 d = px - uMouse;",
@@ -71,18 +74,6 @@ export function mountRuggiero(canvas, image, root, options) {
     "  float pull = limit * (1.0 - exp(-len / limit));",
     "  return clamp(px - dir * pull * w, vec2(0.0), uView - vec2(.001));",
     " }",
-    "const float TAU = 6.28318530718;",
-    "float area(vec2 p,vec2 c,vec2 r){vec2 d=(p-c)/r;return exp(-dot(d,d)*1.7);}",
-    "float lum(vec3 c){return dot(c,vec3(.299,.587,.114));}",
-    "float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}",
-    "float box(vec2 p, vec2 lo, vec2 hi, vec2 f){",
-    "  vec2 a = smoothstep(lo - f, lo + f, p);",
-    "  vec2 b = 1.0 - smoothstep(hi - f, hi + f, p);",
-    "  return a.x * a.y * b.x * b.y;",
-    "}"
-  ].join("\n");
-
-  var cellFs = common + "\n" + [
     "// Smooth masks generated once from the painting: R = cape, G = sky.",
     "float rigid(vec2 p, vec2 c, vec2 r){",
     " return 1.0 - smoothstep(1.0, 1.85, length((p-c)/r));",
@@ -169,6 +160,16 @@ export function mountRuggiero(canvas, image, root, options) {
     " p = vec2(boundAxis(p.x, disp.x), boundAxis(p.y, disp.y));",
     " return clamp(p, vec2(.001), vec2(.999));",
     "}",
+    "float lum(vec3 c){return dot(c,vec3(.299,.587,.114));}",
+    "float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}",
+    "float box(vec2 p, vec2 lo, vec2 hi, vec2 f){",
+    "  vec2 a = smoothstep(lo - f, lo + f, p);",
+    "  vec2 b = 1.0 - smoothstep(hi - f, hi + f, p);",
+    "  return a.x * a.y * b.x * b.y;",
+    "}"
+  ].join("\n");
+
+  var cellFs = common + "\n" + [
     "void main(){",
     " vec2 id = floor(gl_FragCoord.xy);",
     " vec2 center = (id + .5) * uCell;",
@@ -195,6 +196,64 @@ export function mountRuggiero(canvas, image, root, options) {
   ].join("\n");
 
   var drawFs = common + "\n" + [
+    "vec4 cellLook(vec2 center, vec2 cell){",
+    " float m;",
+    " vec2 p = sourceAt(center, m);",
+    " vec2 s = cell / uView * uCrop.zw;",
+    " vec3 c = texture(uImage, p).rgb;",
+    " vec3 a = texture(uImage, p + s * vec2(-.65, -.65)).rgb;",
+    " vec3 b = texture(uImage, p + s * vec2(.65, -.65)).rgb;",
+    " vec3 d = texture(uImage, p + s * vec2(-.65, .65)).rgb;",
+    " vec3 e = texture(uImage, p + s * vec2(.65, .65)).rgb;",
+    " c = clamp(c + (c - (a + b + d + e) * .25) * .65, 0.0, 1.0);",
+    " float l = lum(c);",
+    " c = clamp(mix(vec3(l), c, uSat), 0.0, 1.0);",
+    " c = clamp((c - .5) * uContrast + .5, 0.0, 1.0);",
+    " l = lum(c);",
+    " float dark = pow(clamp(1.0 - l, 0.0, 1.0), uDensityGamma);",
+    " float dens = mix(uDensityMin, uDensityMax, dark);",
+    " float idx = clamp(floor(dens * uCount), 0.0, uCount - 1.0);",
+    " return vec4(c, idx);",
+    "}",
+    "float glyphAt(float idx, vec2 local, vec2 cell){",
+    " vec2 uv = vec2((idx + clamp(local.x, .03, .97)) / uCount, local.y);",
+    " float g = textureGrad(uAtlas, uv, vec2(1.0 / (cell.x * uDpr * uCount), 0.0), vec2(0.0, 1.0 / (cell.y * uDpr))).r;",
+    " g = smoothstep(.03, .86, g);",
+    " return clamp(g * uGlyphGain, 0.0, 1.0);",
+    "}",
+    "vec3 asciiOf(vec3 c, float g){",
+    " float l = lum(c);",
+    " vec3 bg = mix(vec3(1.0), c, uTint);",
+    " vec3 ink = c * mix(uInkDark, uInkLight, l);",
+    " return mix(bg, ink, g);",
+    "}",
+    "// Undo the loop motion stored per cell, so finer levels and the painting move the same way.",
+    "vec2 motionShift(vec2 center){",
+    " float m;",
+    " vec2 moved = sourceAt(center, m);",
+    " return moved - (uCrop.xy + (center / uView) * uCrop.zw);",
+    "}",
+    "vec3 paintAt(vec2 px){",
+    " vec2 base = uCrop.xy + (px / uView) * uCrop.zw;",
+    " vec2 id = floor(px / uCell);",
+    " vec2 f = fract(px / uCell);",
+    " vec2 s00 = motionShift(id * uCell);",
+    " vec2 s10 = motionShift((id + vec2(1.0, 0.0)) * uCell);",
+    " vec2 s01 = motionShift((id + vec2(0.0, 1.0)) * uCell);",
+    " vec2 s11 = motionShift((id + vec2(1.0, 1.0)) * uCell);",
+    " vec2 shift = mix(mix(s00, s10, f.x), mix(s01, s11, f.x), f.y);",
+    " return texture(uImage, clamp(base + shift, vec2(.001), vec2(.999))).rgb;",
+    "}",
+    "vec3 fineLevel(vec2 px, float scale, float glyphKeep, float asciiKeep){",
+    " vec2 cell = uCell * scale;",
+    " vec2 grid = px / cell;",
+    " vec2 id = floor(grid); vec2 local = fract(grid);",
+    " vec2 center = (id + .5) * cell;",
+    " vec4 look = cellLook(center, cell);",
+    " float g = mix(1.0, glyphAt(look.a, local, cell), glyphKeep);",
+    " vec3 ascii = asciiOf(look.rgb, g);",
+    " return mix(paintAt(px), ascii, asciiKeep);",
+    "}",
     "void main(){",
     " vec2 screen = vec2(gl_FragCoord.x, uSize.y - gl_FragCoord.y);",
     " vec2 px = screen / uDpr;",
@@ -204,16 +263,24 @@ export function mountRuggiero(canvas, image, root, options) {
     " vec4 cell = texelFetch(uCells, ivec2(id), 0);",
     " float idx = floor(cell.a * 255.0 + .5);",
     " vec3 c = cell.rgb;",
-    " vec2 uv = vec2((idx + clamp(local.x, .03, .97)) / uCount, local.y);",
-    " float g = textureGrad(uAtlas, uv, vec2(1.0 / (uCell.x * uDpr * uCount), 0.0), vec2(0.0, 1.0 / (uCell.y * uDpr))).r;",
-    " g = smoothstep(.03, .86, g);",
-    " g = clamp(g * uGlyphGain, 0.0, 1.0);",
-    " float l = lum(c);",
-    " vec3 bg = mix(vec3(1.0), c, uTint);",
-    " vec3 ink = c * mix(uInkDark, uInkLight, l);",
-    " vec3 result = mix(bg, ink, g);",
+    " float g = glyphAt(idx, local, uCell);",
+    " vec3 result = asciiOf(c, g);",
+    " float pr = uProgress;",
+    " if (pr > 0.0) {",
+    "   // Glyphs dissolve into their cell colour first.",
+    "   float fill = smoothstep(0.0, .38, pr);",
+    "   result = asciiOf(c, mix(g, 1.0, fill));",
+    "   // Then the grid resolves through finer and finer cells.",
+    "   float f1 = smoothstep(.18, .46, pr);",
+    "   if (f1 > 0.0) result = mix(result, fineLevel(px, .5, .55, .8), f1);",
+    "   float f2 = smoothstep(.40, .68, pr);",
+    "   if (f2 > 0.0) result = mix(result, fineLevel(px, .25, .2, .45), f2);",
+    "   // Finally the clean painting, with its original colours.",
+    "   float f3 = smoothstep(.62, 1.0, pr);",
+    "   if (f3 > 0.0) result = mix(result, paintAt(px), f3);",
+    " }",
     " outColor = vec4(result, 1.0);",
-    "}"
+    "}",
   ].join("\n");
 
   function compile(type, src) {
@@ -347,7 +414,7 @@ export function mountRuggiero(canvas, image, root, options) {
   var motionTexture = texture(makeMotionMask(), 3);
   var framebuffer = gl.createFramebuffer();
   var cols = 1, rows = 1;
-  var names = ["uView","uSize","uCell","uCrop","uTime","uMouse","uTug","uCount","uDpr","uTint","uInkDark","uInkLight","uSat","uContrast","uDensityGamma","uDensityMin","uDensityMax","uGlyphGain","uLoop","uCapeAmp","uCapeCycles","uDebugMask"];
+  var names = ["uView","uSize","uCell","uCrop","uTime","uMouse","uTug","uCount","uDpr","uTint","uInkDark","uInkLight","uSat","uContrast","uDensityGamma","uDensityMin","uDensityMax","uGlyphGain","uLoop","uCapeAmp","uCapeCycles","uDebugMask","uProgress"];
   var uniforms = programs.map(function (p) {
     gl.useProgram(p);
     var u = {};
@@ -367,6 +434,17 @@ export function mountRuggiero(canvas, image, root, options) {
   var pointerInside = false, lastPointer = -Infinity;
   var tugX = 0, tugY = 0, tensionX = 0, tensionY = 0, velX = 0, velY = 0;
   var grabbed = false, activePointer = null;
+  var progress = 0, targetProgress = 0, progressReady = false;
+  function readScroll() {
+    var max = document.documentElement.scrollHeight - window.innerHeight;
+    targetProgress = max > 0 ? clamp(window.scrollY / max, 0, 1) : 0;
+    if (!progressReady) { progress = targetProgress; progressReady = true; }
+  }
+  function stepProgress(dt) {
+    readScroll();
+    progress += (targetProgress - progress) * (1 - Math.exp(-dt / .14));
+    if (Math.abs(targetProgress - progress) < .0004) progress = targetProgress;
+  }
   function resetTug() {
     tugX = tugY = tensionX = tensionY = velX = velY = 0;
     grabbed = false; activePointer = null;
@@ -427,6 +505,7 @@ export function mountRuggiero(canvas, image, root, options) {
       gl.uniform1f(u.uTime, reduced ? 0 : ((elapsed % P.loop) + P.loop) % P.loop);
       gl.uniform2f(u.uMouse, mx, my);
       gl.uniform2f(u.uTug, reduced ? 0 : tugX, reduced ? 0 : tugY);
+      gl.uniform1f(u.uProgress, progress);
       if (n === 0) {
         gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, null);
         gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
@@ -441,7 +520,15 @@ export function mountRuggiero(canvas, image, root, options) {
   }
   function frame(now) {
     raf = 0;
-    if (destroyed || document.hidden || reduced || manual) return;
+    if (destroyed || document.hidden) return;
+    if (reduced || manual) {
+      var dts = last ? Math.min((now - last) / 1000, .25) : 1 / 60;
+      last = now;
+      stepProgress(dts);
+      draw();
+      if (progress !== targetProgress) raf = requestAnimationFrame(frame);
+      return;
+    }
     var dt = last ? Math.min((now - last) / 1000, .25) : 1 / 60;
     last = now;
     elapsed = (elapsed + dt) % P.loop;
@@ -475,11 +562,12 @@ export function mountRuggiero(canvas, image, root, options) {
     if (releasing && Math.hypot(tugX, tugY) < .015 && Math.hypot(velX, velY) < .05) {
       tugX = tugY = velX = velY = 0;
     }
+    stepProgress(dt);
     draw();
     raf = requestAnimationFrame(frame);
   }
   function start() {
-    if (!raf && !destroyed && !document.hidden && !reduced && !manual) {
+    if (!raf && !destroyed && !document.hidden) {
       last = 0; raf = requestAnimationFrame(frame);
     }
   }
@@ -579,6 +667,7 @@ export function mountRuggiero(canvas, image, root, options) {
   }
   function blur() { touchId = null; pointerInside = false; release(); }
   function visibility() { if (document.hidden) stop(); else start(); }
+  function onScroll() { readScroll(); if (reduced || manual) start(); }
   function preference() { touchId = null; reduced = motion.matches; stop(); resetTug(); pointerInside = false; draw(); start(); }
   root.addEventListener("pointermove", move, { passive: true });
   root.addEventListener("pointerdown", move, { passive: true });
@@ -590,6 +679,8 @@ export function mountRuggiero(canvas, image, root, options) {
   window.addEventListener("blur", blur);
   document.addEventListener("visibilitychange", visibility);
   motion.addEventListener("change", preference);
+  window.addEventListener("scroll", onScroll, { passive: true });
+  readScroll();
   var observer = new ResizeObserver(resize);
   observer.observe(root);
   resize(); start();
@@ -609,6 +700,7 @@ export function mountRuggiero(canvas, image, root, options) {
       window.removeEventListener("blur", blur);
       document.removeEventListener("visibilitychange", visibility);
       motion.removeEventListener("change", preference);
+      window.removeEventListener("scroll", onScroll);
       textures.forEach(function (t) { gl.deleteTexture(t); });
       gl.deleteBuffer(buffer); gl.deleteVertexArray(vao); gl.deleteFramebuffer(framebuffer);
       programs.forEach(function (p) { gl.deleteProgram(p); });

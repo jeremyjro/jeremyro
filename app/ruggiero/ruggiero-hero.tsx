@@ -5,7 +5,7 @@ import { mountRuggiero, type RuggieroHandle } from "./renderer";
 import styles from "./ruggiero.module.css";
 
 export default function RuggieroHero() {
-  const rootRef = useRef<HTMLElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -29,7 +29,7 @@ export default function RuggieroHero() {
 
     image.onload = () => {
       const fontFamily = getComputedStyle(body).fontFamily || "'Space Mono', monospace";
-      document.fonts.load(`700 64px ${fontFamily}`).then(start).catch(start);
+      document.fonts.load("700 64px " + fontFamily).then(start).catch(start);
     };
     image.src = "/ruggiero.webp";
 
@@ -43,8 +43,10 @@ export default function RuggieroHero() {
   }, []);
 
   return (
-    <main ref={rootRef} className={styles.hero}>
-      <canvas ref={canvasRef} className={styles.canvas} aria-hidden="true" />
+    <main className={styles.scroll}>
+      <div ref={rootRef} className={styles.hero}>
+        <canvas ref={canvasRef} className={styles.canvas} aria-hidden="true" />
+      </div>
     </main>
   );
 }
