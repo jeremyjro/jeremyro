@@ -3,11 +3,14 @@
   right: calc(40px + env(safe-area-inset-right, 0px));
   bottom: calc(32px + env(safe-area-inset-bottom, 0px));
   z-index: 1;
-  font-size: 20px;
+  font-size: 21px;
   font-weight: 400;
   line-height: 1;
   letter-spacing: 0.12em;
-  color: #35291e;
+  color: #ffffff;
+  -webkit-text-stroke: 0.4px #ffffff;
+  paint-order: stroke fill;
+  text-shadow: 0 0 2px rgba(0, 0, 0, 0.28);
   pointer-events: none;
   user-select: none;
 }
@@ -17,7 +20,5 @@
     right: calc(20px + env(safe-area-inset-right, 0px));
     bottom: calc(22px + env(safe-area-inset-bottom, 0px));
     font-size: 18px;
-    color: #fff8e8;
-    text-shadow: 0 0 2px rgba(28, 19, 12, .95), 0 1px 5px rgba(28, 19, 12, .85);
   }
 }
