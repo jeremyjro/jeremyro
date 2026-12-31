@@ -60,7 +60,7 @@ export function mountRuggiero(canvas, image, root, options) {
     "  vec2 d = px - uMouse;",
     "  if (len < .0001) return px;",
     "  // Cursor-sized pull: a sharp peak at the tip that fades smoothly to zero.",
-    "  float radius = uView.x < 640.0 ? 9.0 : 12.0;",
+    "  float radius = uView.x < 640.0 ? 18.0 : 24.0;",
     "  float t = length(d) / radius;",
     "  if (t >= 1.0) return px;",
     "  float fade = 1.0 - t;",
