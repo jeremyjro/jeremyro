@@ -38,7 +38,7 @@ export function mountRuggiero(canvas, image, root, options) {
     "uniform vec4 uCrop;",
     "uniform float uTime;",
     "uniform vec2 uMouse;",
-    "uniform float uPull;",
+    "uniform vec2 uTug;",
     "uniform float uCount;",
     "uniform float uDpr;",
     "uniform float uTint;",
@@ -55,11 +55,13 @@ export function mountRuggiero(canvas, image, root, options) {
     "uniform float uCapeCycles;",
     "uniform float uDebugMask;",
     "out vec4 outColor;",
-    "float pullWeight(float r){",
-    " bool narrow = uView.x < 640.0;",
-    " float falloff = narrow ? 9.0 : 13.5;",
-    " float radius = narrow ? 44.0 : 66.0;",
-    " return exp(-r / falloff) * (1.0 - smoothstep(radius * .5, radius, r));",
+    "vec2 tugScreen(vec2 px){",
+    " float radius = uView.x < 640.0 ? 115.0 : 190.0;",
+    " float t = length(px - uMouse) / radius;",
+    " if (t >= 1.0) return px;",
+    " float w = 1.0 - t * t;",
+    " w *= w;",
+    " return clamp(px - uTug * w, vec2(0.0), uView - vec2(.001));",
     "}",
     "const float TAU = 6.28318530718;",
     "float area(vec2 p,vec2 c,vec2 r){vec2 d=(p-c)/r;return exp(-dot(d,d)*1.7);}",
@@ -95,8 +97,6 @@ export function mountRuggiero(canvas, image, root, options) {
     " return x+v;",
     "}",
     "vec2 sourceAt(vec2 px, out float maskOut){",
-    " vec2 d = px - uMouse; float r = length(d);",
-    " px = uMouse + d * (1.0 - uPull * .76 * pullWeight(r));",
     " vec2 p = uCrop.xy + (px / uView) * uCrop.zw;",
     " vec3 masks = textureLod(uMotion, clamp(p, vec2(.001), vec2(.999)), 0.0).rgb;",
     " float m = masks.r;",
@@ -189,7 +189,9 @@ export function mountRuggiero(canvas, image, root, options) {
   var drawFs = common + "\n" + [
     "void main(){",
     " vec2 screen = vec2(gl_FragCoord.x, uSize.y - gl_FragCoord.y);",
-    " vec2 grid = (screen / uDpr) / uCell;",
+    " vec2 px = screen / uDpr;",
+    " if (uTug.x != 0.0 || uTug.y != 0.0) px = tugScreen(px);",
+    " vec2 grid = px / uCell;",
     " vec2 id = floor(grid); vec2 local = fract(grid);",
     " vec4 cell = texelFetch(uCells, ivec2(id), 0);",
     " float idx = floor(cell.a * 255.0 + .5);",
@@ -201,8 +203,6 @@ export function mountRuggiero(canvas, image, root, options) {
     " float l = lum(c);",
     " vec3 bg = mix(vec3(1.0), c, uTint);",
     " vec3 ink = c * mix(uInkDark, uInkLight, l);",
-    " float glow = uPull * pullWeight(length((id + .5) * uCell - uMouse));",
-    " ink = mix(ink, c, glow * .35);",
     " vec3 result = mix(bg, ink, g);",
     " outColor = vec4(result, 1.0);",
     "}"
@@ -339,7 +339,7 @@ export function mountRuggiero(canvas, image, root, options) {
   var motionTexture = texture(makeMotionMask(), 3);
   var framebuffer = gl.createFramebuffer();
   var cols = 1, rows = 1;
-  var names = ["uView","uSize","uCell","uCrop","uTime","uMouse","uPull","uCount","uDpr","uTint","uInkDark","uInkLight","uSat","uContrast","uDensityGamma","uDensityMin","uDensityMax","uGlyphGain","uLoop","uCapeAmp","uCapeCycles","uDebugMask"];
+  var names = ["uView","uSize","uCell","uCrop","uTime","uMouse","uTug","uCount","uDpr","uTint","uInkDark","uInkLight","uSat","uContrast","uDensityGamma","uDensityMin","uDensityMax","uGlyphGain","uLoop","uCapeAmp","uCapeCycles","uDebugMask"];
   var uniforms = programs.map(function (p) {
     gl.useProgram(p);
     var u = {};
@@ -354,9 +354,15 @@ export function mountRuggiero(canvas, image, root, options) {
   var width = 1, height = 1, dpr = 1;
   var crop = [0, 0, 1, 1];
   var raf = 0, destroyed = false, last = 0, elapsed = 0;
-  var mx = -1000, my = -1000, tx = -1000, ty = -1000, pull = 0;
+  var mx = -1000, my = -1000, tx = -1000, ty = -1000;
   var manual = false;
-  var pointerInside = false, lastPointer = -Infinity, pullLevel = 0;
+  var pointerInside = false, lastPointer = -Infinity;
+  var tugX = 0, tugY = 0, tensionX = 0, tensionY = 0, velX = 0, velY = 0;
+  var grabbed = false, activePointer = null;
+  function resetTug() {
+    tugX = tugY = tensionX = tensionY = velX = velY = 0;
+    grabbed = false; activePointer = null;
+  }
 
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
   function resize() {
@@ -412,7 +418,7 @@ export function mountRuggiero(canvas, image, root, options) {
       gl.useProgram(p); var u = uniforms[n];
       gl.uniform1f(u.uTime, reduced ? 0 : ((elapsed % P.loop) + P.loop) % P.loop);
       gl.uniform2f(u.uMouse, mx, my);
-      gl.uniform1f(u.uPull, reduced ? 0 : pull);
+      gl.uniform2f(u.uTug, reduced ? 0 : tugX, reduced ? 0 : tugY);
       if (n === 0) {
         gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, null);
         gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
@@ -431,11 +437,36 @@ export function mountRuggiero(canvas, image, root, options) {
     var dt = last ? Math.min((now - last) / 1000, .25) : 1 / 60;
     last = now;
     elapsed = (elapsed + dt) % P.loop;
-    // Follow the pointer exactly; only the strength eases in and out.
+    // The center always follows the pointer; only the fabric tension is smoothed.
     mx = tx; my = ty;
-    var active = pointerInside && performance.now() - lastPointer < 180;
-    pullLevel = clamp(pullLevel + (active ? dt / .07 : -dt / .38), 0, 1);
-    pull = pullLevel * pullLevel * (3 - 2 * pullLevel);
+    var idle = performance.now() - lastPointer;
+    var releasing = idle > 180;
+    if (releasing) { tensionX = 0; tensionY = 0; }
+    else {
+      // Gradually relax tension during a long continuous movement.
+      var leak = Math.exp(-dt / (grabbed ? 1.8 : .9));
+      tensionX *= leak; tensionY *= leak;
+    }
+    var steps = Math.max(1, Math.ceil(dt / (1 / 120)));
+    var h = dt / steps;
+    var k = releasing ? 125 : 420;
+    var zeta = releasing ? .48 : 1;
+    var damping = 2 * zeta * Math.sqrt(k);
+    for (var n = 0; n < steps; n++) {
+      velX += (k * (tensionX - tugX) - damping * velX) * h;
+      velY += (k * (tensionY - tugY) - damping * velY) * h;
+      tugX += velX * h;
+      tugY += velY * h;
+    }
+    var limit = width < 640 ? 46 : 80;
+    var length = Math.hypot(tugX, tugY);
+    if (length > limit) {
+      tugX *= limit / length; tugY *= limit / length;
+      velX *= .5; velY *= .5;
+    }
+    if (releasing && Math.hypot(tugX, tugY) < .015 && Math.hypot(velX, velY) < .05) {
+      tugX = tugY = velX = velY = 0;
+    }
     draw();
     raf = requestAnimationFrame(frame);
   }
@@ -445,7 +476,46 @@ export function mountRuggiero(canvas, image, root, options) {
     }
   }
   function stop() { if (raf) cancelAnimationFrame(raf); raf = 0; last = 0; }
+  function release() {
+    grabbed = false; activePointer = null;
+    tensionX = 0; tensionY = 0;
+    lastPointer = -Infinity;
+  }
+  // Browsers cancel touch pointer events when they take over a pan.
+  // Passive touch events keep tracking the finger without blocking native scrolling.
+  var touchId = null;
+  function touch(e) {
+    var t = null;
+    if (e.type === "touchstart") {
+      if (touchId !== null || reduced) return;
+      t = e.changedTouches[0];
+      if (!t) return;
+      touchId = t.identifier;
+      handlingTouch = true;
+      move({type:"pointerdown",pointerType:"touch",pointerId:-1,isPrimary:true,clientX:t.clientX,clientY:t.clientY,buttons:1});
+      handlingTouch = false;
+      return;
+    }
+    for (var i = 0; i < e.changedTouches.length; i++) {
+      if (e.changedTouches[i].identifier === touchId) t = e.changedTouches[i];
+    }
+    if (!t) return;
+    handlingTouch = true;
+    if (e.type === "touchmove") {
+      move({type:"pointermove",pointerType:"touch",pointerId:-1,isPrimary:true,clientX:t.clientX,clientY:t.clientY,buttons:1});
+    } else {
+      touchId = null;
+      release(); pointerInside = false;
+      lastTouchEnd = performance.now();
+    }
+    handlingTouch = false;
+  }
+  var handlingTouch = false, lastTouchEnd = -Infinity;
   function move(e) {
+    if (reduced) return;
+    if (e.pointerType === "touch" && !handlingTouch) return;
+    if (!handlingTouch && performance.now() - lastTouchEnd < 700) return;
+    if (activePointer !== null && e.pointerId !== activePointer) return;
     var rect = canvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     // Map CSS pointer coordinates to the grid actually drawn by the second pass.
@@ -453,20 +523,63 @@ export function mountRuggiero(canvas, image, root, options) {
     var y = (e.clientY - rect.top) / rect.height;
     x = x * canvas.width / dpr;
     y = y * canvas.height / dpr;
-    if (pointerInside && x === tx && y === ty && e.type === "pointermove") return;
+    if (e.type === "pointerdown") {
+      if (!e.isPrimary || (e.pointerType === "mouse" && e.button !== 0)) return;
+      grabbed = true; activePointer = e.pointerId;
+      // A new grab starts at the exact point under the pointer.
+      tensionX = tensionY = 0;
+      lastPointer = -Infinity;
+    } else if (pointerInside) {
+      var dx = x - tx, dy = y - ty;
+      if (dx === 0 && dy === 0) return;
+      if (grabbed && e.pointerType === "mouse" && (e.buttons & 1) === 0) {
+        release();
+      }
+      if (performance.now() - lastPointer > 180) {
+        tensionX = 0; tensionY = 0;
+      }
+      var gain = grabbed ? 1.35 : .9;
+      tensionX += dx * gain; tensionY += dy * gain;
+      var cap = width < 640 ? (grabbed ? 44 : 29) : (grabbed ? 78 : 54);
+      // Limit the stretch so the fabric never folds over itself.
+      var len = Math.hypot(tensionX, tensionY);
+      if (len > cap) {
+        tensionX *= cap / len; tensionY *= cap / len;
+      }
+      lastPointer = performance.now();
+    }
     tx = mx = x; ty = my = y;
     pointerInside = true;
-    lastPointer = performance.now();
   }
-  function leave() { pointerInside = false; }
-  function up(e) { if (e.pointerType === "touch") pointerInside = false; }
+  function leave(e) {
+    if (e.pointerType === "touch") return;
+    if (activePointer !== null && e.pointerId !== activePointer) return;
+    pointerInside = false;
+    release();
+  }
+  function up(e) {
+    if (e.pointerType === "touch") return;
+    if (!grabbed || e.pointerId !== activePointer) return;
+    release();
+    if (e.pointerType === "touch") pointerInside = false;
+  }
+  function cancel(e) {
+    if (e.pointerType === "touch") return;
+    if (activePointer !== null && e.pointerId !== activePointer) return;
+    pointerInside = false;
+    release();
+  }
+  function blur() { touchId = null; pointerInside = false; release(); }
   function visibility() { if (document.hidden) stop(); else start(); }
-  function preference() { reduced = motion.matches; stop(); pull = 0; pullLevel = 0; pointerInside = false; draw(); start(); }
+  function preference() { touchId = null; reduced = motion.matches; stop(); resetTug(); pointerInside = false; draw(); start(); }
   root.addEventListener("pointermove", move, { passive: true });
   root.addEventListener("pointerdown", move, { passive: true });
   root.addEventListener("pointerleave", leave);
-  root.addEventListener("pointerup", up);
-  root.addEventListener("pointercancel", leave);
+  var touchEvents = ["touchstart", "touchmove", "touchend", "touchcancel"];
+  touchEvents.forEach(function (name) { root.addEventListener(name, touch, { passive: true }); });
+  window.addEventListener("pointerup", up);
+  window.addEventListener("pointercancel", cancel);
+  window.addEventListener("blur", blur);
   document.addEventListener("visibilitychange", visibility);
   motion.addEventListener("change", preference);
   var observer = new ResizeObserver(resize);
@@ -476,14 +589,16 @@ export function mountRuggiero(canvas, image, root, options) {
   return {
     crop: function () { return crop.slice(); },
     seek: function (t) { manual = true; stop(); elapsed = t; draw(); },
-    setPull: function (x, y, v) { manual = true; stop(); mx = tx = x; my = ty = y; pull = v; pullLevel = v; draw(); },
+    setTug: function (x, y, dx, dy) { manual = true; stop(); mx = tx = x; my = ty = y; tugX = dx; tugY = dy; draw(); },
     destroy: function () {
       stop(); destroyed = true; observer.disconnect();
       root.removeEventListener("pointermove", move);
       root.removeEventListener("pointerdown", move);
       root.removeEventListener("pointerleave", leave);
-      root.removeEventListener("pointerup", up);
-      root.removeEventListener("pointercancel", leave);
+      touchEvents.forEach(function (name) { root.removeEventListener(name, touch); });
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("blur", blur);
       document.removeEventListener("visibilitychange", visibility);
       motion.removeEventListener("change", preference);
       textures.forEach(function (t) { gl.deleteTexture(t); });

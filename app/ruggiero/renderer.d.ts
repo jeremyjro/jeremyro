@@ -5,7 +5,7 @@ export type RuggieroOptions = {
 export type RuggieroHandle = {
   crop: () => number[];
   seek: (t: number) => void;
-  setPull: (x: number, y: number, v: number) => void;
+  setTug: (x: number, y: number, dx: number, dy: number) => void;
   destroy: () => void;
 };
 

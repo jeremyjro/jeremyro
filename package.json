@@ -3,7 +3,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "postinstall": "patch-package"
+    "postinstall": "patch-package --patch-dir archive/homepage-hero-video2ascii/patches"
   },
   "dependencies": {
     "next": "^16.2.6",

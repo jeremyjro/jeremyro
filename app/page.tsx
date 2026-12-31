@@ -1,32 +1,19 @@
+import localFont from "next/font/local";
+import RuggieroHero from "./ruggiero/ruggiero-hero";
 import styles from "./page.module.css";
-import AsciiVideo from "./ascii-video";
-import AsciiRevealText from "./ascii-reveal-text";
 
-// Playlist: plays each clip in order, then loops back to the first.
-// Add, remove, or reorder entries here to change what plays on the hero.
-const VIDEO_SRC = [
-  "/ascii-hero.mp4",
-  "/hero-1.mp4",
-  "/hero-2.mp4",
-  "/hero-3.mp4",
-];
+const initialsFont = localFont({
+  src: "./fonts/JeremyInitials-Regular.woff2",
+  weight: "400",
+  style: "normal",
+  display: "swap",
+});
 
 export default function Home() {
   return (
-    <section className={styles.hero}>
-      <div className={styles.videoWrap}>
-        <AsciiVideo src={VIDEO_SRC} />
-      </div>
-
-      <div className={styles.heroCenter}>
-        <AsciiRevealText
-          from="AVDE·SEMEL"
-          to="FORTUNE FAVORS THE BOLD"
-          duration={500}
-          className={styles.heroSaying}
-        />
-      </div>
-
-    </section>
+    <>
+      <RuggieroHero />
+      <span className={`${styles.initials} ${initialsFont.className}`}>RO</span>
+    </>
   );
 }
